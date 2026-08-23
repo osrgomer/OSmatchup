@@ -13,53 +13,8 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Inter:wght@400;600;800;900&display=swap" rel="stylesheet">
 
-  <!-- Firebase Module Scripts for Real Player Online Matchmaking -->
-  <script type="module">
-    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
-    import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
-    import { getFirestore, doc, setDoc, getDoc, collection, onSnapshot, addDoc, updateDoc, deleteDoc } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
-
-    const appId = typeof __app_id !== 'undefined' ? __app_id : 'osmatchup-app';
-    const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : {
-      apiKey: "demo-api-key",
-      authDomain: "demo-osmatchup.firebaseapp.com",
-      projectId: "demo-osmatchup",
-      storageBucket: "demo-osmatchup.appspot.com",
-      messagingSenderId: "123456789",
-      appId: "1:123456789:web:demo"
-    };
-
-    let app, db, auth;
-    try {
-      app = initializeApp(firebaseConfig);
-      db = getFirestore(app);
-      auth = getAuth(app);
-    } catch (e) {
-      console.warn("Firebase fallback", e);
-    }
-
-    window.db = db;
-    window.auth = auth;
-    window.appId = appId;
-    window.firestoreServices = { doc, setDoc, getDoc, collection, onSnapshot, addDoc, updateDoc, deleteDoc };
-
-    async function initAuth() {
-      if (!auth) return;
-      try {
-        if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
-          await signInWithCustomToken(auth, __initial_auth_token);
-        } else {
-          await signInAnonymously(auth);
-        }
-        if (window.initRealtimeListeners) {
-          window.initRealtimeListeners();
-        }
-      } catch (e) {
-        console.warn("Auth initialization error", e);
-      }
-    }
-    initAuth();
-  </script>
+  <!-- MQTT WebSockets CDN for Universal Zero-Config Realtime Lobby & Matchmaking -->
+  <script src="https://unpkg.com/mqtt@4.3.7/dist/mqtt.min.js"></script>
 
   <script>
     tailwind.config = {
@@ -403,7 +358,9 @@
         <div class="bg-slate-900 border border-slate-800 p-4 rounded-2xl flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
           <div>
             <div class="flex items-center gap-2">
-              <span class="text-xs bg-emerald-500/20 text-emerald-400 border border-emerald-500/40 px-2.5 py-0.5 rounded-full font-bold">ONLINE SERVER</span>
+              <span id="net-status-badge" class="text-xs bg-emerald-500/20 text-emerald-400 border border-emerald-500/40 px-2.5 py-0.5 rounded-full font-bold flex items-center gap-1.5">
+                <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span> ONLINE SERVER CONNECTED
+              </span>
               <h3 class="font-display text-2xl text-white">LIVE MATCHMAKING LOBBY</h3>
             </div>
             <p class="text-xs text-slate-400">Join active real player rooms or view real global trophy standings!</p>
@@ -480,491 +437,347 @@
     let canvas, ctx;
     let matchAnimationId = null;
     let currentRoomId = null;
-    let roomUnsubscribe = null;
-    let roomsListenerUnsub = null;
-    let leaderboardListenerUnsub = null;
+    
+    // REAL-TIME MULTIPLAYER NETWORK ENGINE (MQTT + BroadcastChannel)
+    let mqttClient = null;
+    let activeRoomsMap = new Map();
+    let globalLeaderboardMap = new Map();
+    let myHostedRoomId = null;
+    let myPlayerId = 'usr_' + Math.random().toString(36).substring(2, 9);
+    const localNetChannel = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('osmatchup_realtime') : null;
 
-    // Web Audio API SFX Synthesizer
-    let audioCtx = null;
-    function playSfx(type) {
+    function initRealtimeNetwork() {
+      updateNetStatusUI('connecting', 'CONNECTING TO NETWORK...');
+
+      // 1. BroadcastChannel Listener (Instant sync across local tabs & incognito on same device)
+      if (localNetChannel) {
+        localNetChannel.onmessage = (e) => {
+          handleIncomingPacket(e.data);
+        };
+      }
+
+      // 2. MQTT WebSockets Connection (Cross-device and global online networking)
       try {
-        if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-        if (audioCtx.state === 'suspended') audioCtx.resume();
+        const brokerUrl = 'wss://broker.emqx.io:8084/mqtt';
+        mqttClient = mqtt.connect(brokerUrl, {
+          clientId: 'osmatchup_' + myPlayerId,
+          keepalive: 30,
+          reconnectPeriod: 2000
+        });
 
-        const osc = audioCtx.createOscillator();
-        const gain = audioCtx.createGain();
-        osc.connect(gain);
-        gain.connect(audioCtx.destination);
+        mqttClient.on('connect', () => {
+          updateNetStatusUI('connected', 'ONLINE SERVER CONNECTED');
+          mqttClient.subscribe('osmatchup/v3/lobby');
+          mqttClient.subscribe('osmatchup/v3/leaderboard');
+          mqttClient.subscribe(`osmatchup/v3/player/${myPlayerId}`);
+          announcePresence();
+        });
 
-        const now = audioCtx.currentTime;
-        if (type === 'click') {
-          osc.frequency.setValueAtTime(400, now);
-          gain.gain.setValueAtTime(0.1, now);
-          gain.gain.exponentialRampToValueAtTime(0.01, now + 0.05);
-          osc.start(now);
-          osc.stop(now + 0.05);
-        } else if (type === 'punch') {
-          osc.type = 'sawtooth';
-          osc.frequency.setValueAtTime(150, now);
-          osc.frequency.exponentialRampToValueAtTime(30, now + 0.15);
-          gain.gain.setValueAtTime(0.3, now);
-          gain.gain.exponentialRampToValueAtTime(0.01, now + 0.15);
-          osc.start(now);
-          osc.stop(now + 0.15);
-        } else if (type === 'win') {
-          osc.type = 'triangle';
-          osc.frequency.setValueAtTime(300, now);
-          osc.frequency.setValueAtTime(400, now + 0.1);
-          osc.frequency.setValueAtTime(600, now + 0.2);
-          gain.gain.setValueAtTime(0.2, now);
-          gain.gain.exponentialRampToValueAtTime(0.01, now + 0.4);
-          osc.start(now);
-          osc.stop(now + 0.4);
-        } else if (type === 'chest') {
-          osc.type = 'sine';
-          osc.frequency.setValueAtTime(200, now);
-          osc.frequency.exponentialRampToValueAtTime(800, now + 0.3);
-          gain.gain.setValueAtTime(0.25, now);
-          gain.gain.exponentialRampToValueAtTime(0.01, now + 0.3);
-          osc.start(now);
-          osc.stop(now + 0.3);
-        }
-      } catch (e) {}
+        mqttClient.on('message', (topic, payload) => {
+          try {
+            const data = JSON.parse(payload.toString());
+            handleIncomingPacket(data);
+          } catch(err) {}
+        });
+
+        mqttClient.on('error', () => {
+          updateNetStatusUI('local', 'LOCAL NETWORK ACTIVE');
+        });
+      } catch (e) {
+        updateNetStatusUI('local', 'LOCAL NETWORK ACTIVE');
+      }
     }
 
-    function pickFaction(universe) {
-      playSfx('chest');
-      gameState.universe = universe;
-      
-      const customNameInput = document.getElementById('username-input').value.trim();
-      if (customNameInput.length > 0) {
-        gameState.username = customNameInput.substring(0, 16);
+    function broadcastPacket(targetTopic, packet) {
+      packet.senderId = myPlayerId;
+      packet.timestamp = Date.now();
+
+      // Send locally via BroadcastChannel
+      if (localNetChannel) {
+        try { localNetChannel.postMessage(packet); } catch(e){}
       }
-      document.getElementById('hud-username-display').innerText = gameState.username;
 
-      const starters = HERO_DATABASE.filter(h => h.universe === universe);
-      const starterHero = starters[Math.floor(Math.random() * starters.length)];
-      
-      gameState.cards.push({ id: starterHero.id, level: 1, shards: 1 });
-      gameState.activeFighterId = starterHero.id;
+      // Send globally via MQTT
+      if (mqttClient && mqttClient.connected) {
+        try {
+          mqttClient.publish(targetTopic, JSON.stringify(packet));
+        } catch(e){}
+      }
+    }
 
-      document.getElementById('screen-faction').classList.add('hidden');
-      document.getElementById('top-hud').classList.remove('hidden');
-      document.getElementById('top-hud').classList.add('flex');
-      document.getElementById('main-hub').classList.remove('hidden');
+    function handleIncomingPacket(packet) {
+      if (!packet || packet.senderId === myPlayerId) return;
 
-      const universeBadge = document.getElementById('user-universe-badge');
-      universeBadge.innerText = `${universe} UNIVERSE`;
-      universeBadge.className = `font-display text-sm tracking-wider px-2.5 py-0.5 rounded text-white font-bold ${universe === 'DC' ? 'bg-blue-600' : 'bg-red-600'}`;
+      if (packet.type === 'ANNOUNCE_ROOM') {
+        activeRoomsMap.set(packet.room.id, packet.room);
+        renderLobbyRooms();
+      } else if (packet.type === 'REMOVE_ROOM') {
+        activeRoomsMap.delete(packet.roomId);
+        renderLobbyRooms();
+      } else if (packet.type === 'REQUEST_ROOMS') {
+        if (myHostedRoomId && activeRoomsMap.has(myHostedRoomId)) {
+          broadcastPacket('osmatchup/v3/lobby', {
+            type: 'ANNOUNCE_ROOM',
+            room: activeRoomsMap.get(myHostedRoomId)
+          });
+        }
+      } else if (packet.type === 'JOIN_CHALLENGE' && packet.targetHostId === myPlayerId) {
+        handleGuestChallenge(packet);
+      } else if (packet.type === 'MATCH_START_SIGNAL' && packet.guestId === myPlayerId) {
+        handleMatchStartAsGuest(packet);
+      } else if (packet.type === 'PVP_MATCH_ACTION' && gameState.activeMatch && gameState.activeMatch.mode === 'pvp') {
+        handlePvPSyncAction(packet);
+      } else if (packet.type === 'UPDATE_LEADERBOARD') {
+        globalLeaderboardMap.set(packet.player.id, packet.player);
+        renderLeaderboardUI();
+      }
+    }
 
-      showStarterReveal(starterHero);
-      updateHUD();
-      renderCardGrid();
+    function updateNetStatusUI(status, text) {
+      const badge = document.getElementById('net-status-badge');
+      if (!badge) return;
+      if (status === 'connected') {
+        badge.className = 'text-xs bg-emerald-500/20 text-emerald-400 border border-emerald-500/40 px-2.5 py-0.5 rounded-full font-bold flex items-center gap-1.5';
+        badge.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span> ${text}`;
+      } else if (status === 'connecting') {
+        badge.className = 'text-xs bg-amber-500/20 text-amber-400 border border-amber-500/40 px-2.5 py-0.5 rounded-full font-bold flex items-center gap-1.5';
+        badge.innerHTML = `<span class="w-2 h-2 rounded-full bg-amber-500 animate-ping"></span> ${text}`;
+      } else {
+        badge.className = 'text-xs bg-blue-500/20 text-blue-400 border border-blue-500/40 px-2.5 py-0.5 rounded-full font-bold flex items-center gap-1.5';
+        badge.innerHTML = `<span class="w-2 h-2 rounded-full bg-blue-500"></span> ${text}`;
+      }
+    }
+
+    function announcePresence() {
+      broadcastPacket('osmatchup/v3/lobby', { type: 'REQUEST_ROOMS' });
       syncPlayerProfileToCloud();
     }
 
-    function updateHUD() {
-      document.getElementById('coins-count').innerText = gameState.coins;
-      document.getElementById('gems-count').innerText = gameState.gems;
-      document.getElementById('trophy-count').innerText = gameState.trophies;
-      document.getElementById('user-level').innerText = `LVL ${gameState.level}`;
-    }
+    function renderLobbyRooms() {
+      const roomsContainer = document.getElementById('public-rooms-list');
+      if (!roomsContainer) return;
 
-    function showStarterReveal(hero) {
-      const container = document.getElementById('reveal-card-container');
-      container.innerHTML = createCardHTML(hero, 1, 1, false);
-      document.getElementById('modal-card-reveal').classList.remove('hidden');
-    }
-
-    function closeStarterReveal() {
-      playSfx('click');
-      document.getElementById('modal-card-reveal').classList.add('hidden');
-      showToast(`Welcome to ${gameState.universe}! Active fighter set to ${getHeroData(gameState.activeFighterId).name}!`);
-    }
-
-    function getHeroData(id) {
-      return HERO_DATABASE.find(h => h.id === id) || HERO_DATABASE[0];
-    }
-
-    function createCardHTML(hero, level = 1, shards = 0, isSelected = false) {
-      const rarityClasses = {
-        common: 'rarity-common',
-        rare: 'rarity-rare',
-        epic: 'rarity-epic',
-        legendary: 'rarity-legendary',
-        cosmic: 'rarity-cosmic'
-      };
-
-      const calcPower = Math.round((hero.power + hero.durability + hero.speed) / 3 * (1 + (level - 1) * 0.15));
-      const neededShards = level * 2;
-      const upgradeCost = level * 50;
-      const canUpgrade = shards >= neededShards && gameState.coins >= upgradeCost;
-
-      return `
-        <div class="hero-card relative border-2 ${rarityClasses[hero.rarity]} rounded-2xl p-3 flex flex-col justify-between group shadow-lg ${isSelected ? 'ring-4 ring-amber-400 scale-105' : ''}">
-          <div class="flex justify-between items-center mb-2">
-            <span class="text-[10px] font-black uppercase tracking-widest px-2 py-0.5 rounded ${hero.universe === 'DC' ? 'bg-blue-600/80 text-white' : 'bg-red-600/80 text-white'}">${hero.universe}</span>
-            <span class="text-[10px] font-bold text-amber-300 bg-slate-900/80 px-2 py-0.5 rounded-full border border-amber-500/30">LVL ${level}</span>
-          </div>
-
-          <div onclick="selectActiveFighter('${hero.id}')" class="text-center my-2 space-y-1 cursor-pointer">
-            <div class="text-4xl sm:text-5xl group-hover:scale-110 transition duration-300 drop-shadow-md">${hero.avatar}</div>
-            <h4 class="font-display text-xl tracking-wide text-white leading-tight">${hero.name}</h4>
-            <div class="text-[10px] font-extrabold uppercase text-slate-400 tracking-widest">${hero.rarity}</div>
-          </div>
-
-          <div class="bg-slate-950/70 border border-slate-800/80 rounded-xl p-2 my-2 space-y-1 text-[11px] font-mono">
-            <div class="flex justify-between text-amber-400 font-bold">
-              <span>PWR LEVEL</span>
-              <span>${calcPower}</span>
-            </div>
-            <div class="w-full bg-slate-800 h-1.5 rounded-full overflow-hidden">
-              <div class="bg-amber-400 h-full rounded-full" style="width: ${Math.min(calcPower / 1.2, 100)}%"></div>
-            </div>
-            <div class="flex justify-between text-slate-400 text-[10px] pt-1">
-              <span>SHARDS: ${shards}/${neededShards}</span>
-            </div>
-          </div>
-
-          <div class="pt-1 flex flex-col gap-1">
-            ${canUpgrade ? `
-              <button onclick="upgradeCard('${hero.id}')" class="w-full py-1 text-center font-black text-[10px] text-slate-950 bg-emerald-400 hover:bg-emerald-300 rounded-lg uppercase transition">
-                UPGRADE (${upgradeCost} C)
-              </button>
-            ` : ''}
-            ${isSelected ? 
-              `<div class="w-full py-1 text-center font-black text-[10px] text-amber-400 bg-amber-400/10 border border-amber-400/30 rounded-lg uppercase">ACTIVE FIGHTER</div>` :
-              `<button onclick="selectActiveFighter('${hero.id}')" class="w-full py-1 text-center font-bold text-[10px] text-slate-400 hover:text-white hover:bg-slate-800 rounded-lg transition uppercase">EQUIP</button>`
-            }
-          </div>
-        </div>
-      `;
-    }
-
-    function renderCardGrid() {
-      const grid = document.getElementById('cards-grid');
-      const filter = document.getElementById('universe-filter').value;
-      grid.innerHTML = '';
-
-      HERO_DATABASE.forEach(hero => {
-        if (filter !== 'ALL' && hero.universe !== filter) return;
-
-        const ownedCard = gameState.cards.find(c => c.id === hero.id);
-        const isSelected = gameState.activeFighterId === hero.id;
-
-        if (ownedCard) {
-          grid.innerHTML += createCardHTML(hero, ownedCard.level, ownedCard.shards, isSelected);
-        } else {
-          grid.innerHTML += `
-            <div class="border-2 border-slate-800 bg-slate-900/40 rounded-2xl p-3 flex flex-col items-center justify-center text-center opacity-50 grayscale hover:grayscale-0 hover:opacity-100 transition">
-              <div class="text-4xl text-slate-600 mb-2"><i class="fa-solid fa-lock"></i></div>
-              <h4 class="font-display text-lg text-slate-400">${hero.name}</h4>
-              <span class="text-[10px] text-slate-500 uppercase">${hero.universe} - ${hero.rarity}</span>
-              <span class="text-[10px] text-amber-400/80 mt-2 font-bold">UNBOX IN SHOP</span>
-            </div>
-          `;
+      const now = Date.now();
+      const validRooms = [];
+      activeRoomsMap.forEach((room, id) => {
+        if (now - room.createdAt < 300000 && room.status === 'waiting') {
+          validRooms.push(room);
+        } else if (now - room.createdAt >= 300000) {
+          activeRoomsMap.delete(id);
         }
       });
-    }
 
-    function selectActiveFighter(heroId) {
-      const owned = gameState.cards.find(c => c.id === heroId);
-      if (!owned) return;
-
-      playSfx('click');
-      gameState.activeFighterId = heroId;
-      renderCardGrid();
-      showToast(`Equipped ${getHeroData(heroId).name} as active fighter!`);
-    }
-
-    function upgradeCard(heroId) {
-      const card = gameState.cards.find(c => c.id === heroId);
-      if (!card) return;
-
-      const neededShards = card.level * 2;
-      const upgradeCost = card.level * 50;
-
-      if (card.shards >= neededShards && gameState.coins >= upgradeCost) {
-        gameState.coins -= upgradeCost;
-        card.shards -= neededShards;
-        card.level += 1;
-        playSfx('win');
-        updateHUD();
-        renderCardGrid();
-        showToast(`Upgraded ${getHeroData(heroId).name} to Level ${card.level}!`);
+      if (validRooms.length === 0) {
+        roomsContainer.innerHTML = `<div class="text-slate-500 text-xs text-center py-8 italic"><i class="fa-solid fa-users-slash text-2xl mb-2 block"></i>No open player rooms right now.<br>Click "+ CREATE ROOM" to host a battle!</div>`;
+      } else {
+        roomsContainer.innerHTML = validRooms.map(r => `
+          <div class="flex items-center justify-between bg-slate-900 border border-slate-800 p-2.5 rounded-xl text-xs">
+            <div>
+              <div class="font-bold text-slate-200">${r.hostUsername}</div>
+              <div class="text-[11px] text-amber-400 font-semibold">${r.hostCard} (LVL ${r.hostLevel}) • 🏆 ${r.hostTrophies || 0}</div>
+            </div>
+            <button onclick="joinOnlineRoom('${r.id}')" class="px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-white font-extrabold rounded-lg text-[11px] uppercase transition">
+              CHALLENGE
+            </button>
+          </div>
+        `).join('');
       }
     }
 
-    function initiateMatch(mode = 'bot') {
-      if (gameState.activeMatch) {
-        showToast("Match already in progress! Check the Arena.");
-        switchTab('arena');
+    function renderLeaderboardUI() {
+      const leaderboardContainer = document.getElementById('leaderboard-list');
+      if (!leaderboardContainer) return;
+
+      const players = Array.from(globalLeaderboardMap.values());
+      players.sort((a, b) => (b.trophies || 0) - (a.trophies || 0));
+
+      if (players.length === 0) {
+        leaderboardContainer.innerHTML = `<div class="text-slate-500 text-xs text-center py-8 italic">No ranked real players yet. Play a match to get on the leaderboard!</div>`;
+      } else {
+        leaderboardContainer.innerHTML = players.map((item, index) => {
+          const isUser = item.id === myPlayerId || item.username === gameState.username;
+          return `
+            <div class="flex items-center justify-between p-2 rounded-xl text-xs ${isUser ? 'bg-amber-500/10 border border-amber-500/30' : 'bg-slate-900/60'}">
+              <div class="flex items-center gap-2">
+                <span class="font-extrabold w-5 text-center ${index === 0 ? 'text-amber-400' : 'text-slate-400'}">#${index + 1}</span>
+                <span class="font-bold ${isUser ? 'text-amber-400' : 'text-slate-200'}">${item.username} ${isUser ? '(YOU)' : ''}</span>
+              </div>
+              <span class="font-mono text-amber-400 font-extrabold">🏆 ${item.trophies || 0}</span>
+            </div>
+          `;
+        }).join('');
+      }
+    }
+
+    function createOnlineRoom() {
+      const p1Hero = getHeroData(gameState.activeFighterId);
+      const p1State = gameState.cards.find(c => c.id === p1Hero.id) || { level: 1 };
+      
+      const roomId = 'room_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6);
+      myHostedRoomId = roomId;
+
+      const roomData = {
+        id: roomId,
+        hostId: myPlayerId,
+        hostUsername: gameState.username,
+        hostCard: p1Hero.name,
+        hostHeroId: p1Hero.id,
+        hostLevel: p1State.level,
+        hostTrophies: gameState.trophies,
+        status: 'waiting',
+        createdAt: Date.now()
+      };
+
+      activeRoomsMap.set(roomId, roomData);
+      renderLobbyRooms();
+
+      broadcastPacket('osmatchup/v3/lobby', {
+        type: 'ANNOUNCE_ROOM',
+        room: roomData
+      });
+
+      showToast("Room created! Waiting for a real player to challenge you...");
+      switchTab('arena');
+      setupWaitingRoomUI(gameState.username, p1Hero.name, p1State.level);
+    }
+
+    function setupWaitingRoomUI(username, heroCard, heroLevel) {
+      document.getElementById('arena-idle-overlay').classList.add('hidden');
+      document.getElementById('fighter-hud').classList.remove('hidden');
+      document.getElementById('live-match-banner').classList.remove('hidden');
+      document.getElementById('match-status-badge').className = 'w-2.5 h-2.5 rounded-full bg-amber-500 animate-ping';
+      document.getElementById('match-status-text').innerText = 'WAITING FOR REAL PLAYER...';
+      document.getElementById('match-type-indicator').innerText = 'MODE: PUBLIC MATCHMAKING';
+
+      document.getElementById('p1-hud-username').innerText = username;
+      document.getElementById('p1-hud-card').innerText = `${heroCard} (LVL ${heroLevel})`;
+
+      document.getElementById('p2-hud-username').innerText = 'SEARCHING FOR OPPONENT...';
+      document.getElementById('p2-hud-card').innerText = '???';
+
+      logCombatEvent(`ROOM CREATED! Waiting for an online challenger...`, 'text-amber-400 font-bold');
+    }
+
+    function joinOnlineRoom(roomId) {
+      const room = activeRoomsMap.get(roomId);
+      if (!room) {
+        showToast("Room no longer available.");
         return;
       }
-
-      playSfx('click');
 
       const p1Hero = getHeroData(gameState.activeFighterId);
       const p1State = gameState.cards.find(c => c.id === p1Hero.id) || { level: 1 };
 
-      let p2Hero, p2Username, p2Level, matchTypeLabel;
+      currentRoomId = roomId;
 
-      if (mode === 'bot') {
-        const availablePool = HERO_DATABASE.filter(h => h.id !== p1Hero.id);
-        p2Hero = availablePool[Math.floor(Math.random() * availablePool.length)];
+      broadcastPacket(`osmatchup/v3/player/${room.hostId}`, {
+        type: 'JOIN_CHALLENGE',
+        targetHostId: room.hostId,
+        roomId: roomId,
+        guestId: myPlayerId,
+        guestUsername: gameState.username,
+        guestHeroId: p1Hero.id,
+        guestCard: p1Hero.name,
+        guestLevel: p1State.level,
+        guestTrophies: gameState.trophies
+      });
 
-        const levelDelta = (Math.random() > 0.5 ? 0 : (Math.random() > 0.5 ? 1 : -1));
-        p2Level = Math.max(1, p1State.level + levelDelta);
-        p2Username = `Bot_${p2Hero.name}`;
-        matchTypeLabel = `VS BOT (ADAPTIVE LVL ${p2Level})`;
+      showToast(`Challenging ${room.hostUsername}...`);
+      switchTab('arena');
+    }
 
-      } else {
-        createOnlineRoom();
-        return;
-      }
+    function handleGuestChallenge(packet) {
+      if (!myHostedRoomId || packet.roomId !== myHostedRoomId) return;
 
+      const p1Hero = getHeroData(gameState.activeFighterId);
+      const p1State = gameState.cards.find(c => c.id === p1Hero.id) || { level: 1 };
+      const guestHero = getHeroData(packet.guestHeroId);
+
+      // Remove room from lobby
+      broadcastPacket('osmatchup/v3/lobby', { type: 'REMOVE_ROOM', roomId: myHostedRoomId });
+      activeRoomsMap.delete(myHostedRoomId);
+      myHostedRoomId = null;
+
+      // Broadcast match start signal to guest
+      broadcastPacket(`osmatchup/v3/player/${packet.guestId}`, {
+        type: 'MATCH_START_SIGNAL',
+        guestId: packet.guestId,
+        roomId: packet.roomId,
+        hostUsername: gameState.username,
+        hostHeroId: p1Hero.id,
+        hostLevel: p1State.level
+      });
+
+      // Start Host Match
       gameState.activeMatch = {
-        mode: mode,
+        mode: 'pvp',
+        roomId: packet.roomId,
+        isHost: true,
         p1: { username: gameState.username, hero: p1Hero, state: p1State, hp: 100, maxHp: 100 },
-        p2: { username: p2Username, hero: p2Hero, state: { level: p2Level }, hp: 100, maxHp: 100 },
+        p2: { username: packet.guestUsername, hero: guestHero, state: { level: packet.guestLevel }, hp: 100, maxHp: 100 },
         startTime: Date.now(),
         finished: false,
         effects: []
       };
 
-      switchTab('arena');
-      setupArenaUI(matchTypeLabel, gameState.username, p1Hero.name, p1State.level, p2Username, p2Hero.name, p2Level);
-
+      setupArenaUI(`VS REAL PLAYER (${packet.guestUsername})`, gameState.username, p1Hero.name, p1State.level, packet.guestUsername, guestHero.name, packet.guestLevel);
       if (!matchAnimationId) animateArena();
       runMatchSimulationTicks();
     }
 
-    function setupArenaUI(modeLabel, p1User, p1Card, p1Lvl, p2User, p2Card, p2Lvl) {
-      document.getElementById('arena-idle-overlay').classList.add('hidden');
-      document.getElementById('fighter-hud').classList.remove('hidden');
-      document.getElementById('live-match-banner').classList.remove('hidden');
-      document.getElementById('match-status-badge').className = 'w-2.5 h-2.5 rounded-full bg-red-500 animate-ping';
-      document.getElementById('match-status-text').innerText = 'COMBAT SIMULATION LIVE';
-      document.getElementById('match-type-indicator').innerText = modeLabel;
+    function handleMatchStartAsGuest(packet) {
+      const guestHero = getHeroData(gameState.activeFighterId);
+      const guestState = gameState.cards.find(c => c.id === guestHero.id) || { level: 1 };
+      const hostHero = getHeroData(packet.hostHeroId);
 
-      document.getElementById('p1-hud-username').innerText = p1User;
-      document.getElementById('p1-hud-card').innerText = `${p1Card} (LVL ${p1Lvl})`;
+      gameState.activeMatch = {
+        mode: 'pvp',
+        roomId: packet.roomId,
+        isHost: false,
+        p1: { username: gameState.username, hero: guestHero, state: guestState, hp: 100, maxHp: 100 },
+        p2: { username: packet.hostUsername, hero: hostHero, state: { level: packet.hostLevel }, hp: 100, maxHp: 100 },
+        startTime: Date.now(),
+        finished: false,
+        effects: []
+      };
 
-      document.getElementById('p2-hud-username').innerText = p2User;
-      document.getElementById('p2-hud-card').innerText = `${p2Card} (LVL ${p2Lvl})`;
-
-      logCombatEvent(`MATCH STARTED! [${p1User}] ${p1Card} vs [${p2User}] ${p2Card}`, 'text-amber-400 font-bold');
+      setupArenaUI(`VS REAL PLAYER (${packet.hostUsername})`, gameState.username, guestHero.name, guestState.level, packet.hostUsername, hostHero.name, packet.hostLevel);
+      if (!matchAnimationId) animateArena();
+      runMatchSimulationTicks();
     }
 
-    function runMatchSimulationTicks() {
-      const match = gameState.activeMatch;
-      if (!match || match.finished) return;
-
-      const tickInterval = setInterval(() => {
-        if (!gameState.activeMatch || gameState.activeMatch.finished) {
-          clearInterval(tickInterval);
-          return;
-        }
-
-        const m = gameState.activeMatch;
-        const p1 = m.p1;
-        const p2 = m.p2;
-
-        const p1Power = (p1.hero.power + p1.hero.speed) * (1 + (p1.state.level - 1) * 0.12);
-        const p2Power = (p2.hero.power + p2.hero.speed) * (1 + (p2.state.level - 1) * 0.12);
-
-        const p1Attacks = Math.random() < (p1Power / (p1Power + p2Power));
-        
-        if (p1Attacks) {
-          const rawDmg = Math.round((p1Power / p2.hero.durability) * (12 + Math.random() * 12));
-          p2.hp = Math.max(0, p2.hp - rawDmg);
-          playSfx('punch');
-          
-          if (canvas) m.effects.push({ x: canvas.width * 0.7, y: canvas.height * 0.5, text: `-${rawDmg}`, color: '#f59e0b', life: 30 });
-          logCombatEvent(`${p1.username}'s ${p1.hero.name} strikes ${p2.username}'s ${p2.hero.name} for ${rawDmg} DMG!`, 'text-blue-400');
-        } else {
-          const rawDmg = Math.round((p2Power / p1.hero.durability) * (12 + Math.random() * 12));
-          p1.hp = Math.max(0, p1.hp - rawDmg);
-          playSfx('punch');
-
-          if (canvas) m.effects.push({ x: canvas.width * 0.3, y: canvas.height * 0.5, text: `-${rawDmg}`, color: '#ef4444', life: 30 });
-          logCombatEvent(`${p2.username}'s ${p2.hero.name} counters ${p1.username}'s ${p1.hero.name} for ${rawDmg} DMG!`, 'text-red-400');
-        }
-
-        document.getElementById('p1-hp-bar').style.width = `${(p1.hp / p1.maxHp) * 100}%`;
-        document.getElementById('p2-hp-bar').style.width = `${(p2.hp / p2.maxHp) * 100}%`;
-        document.getElementById('p1-hud-hp-text').innerText = `${p1.hp}/${p1.maxHp}`;
-        document.getElementById('p2-hud-hp-text').innerText = `${p2.hp}/${p2.maxHp}`;
-
-        if (p1.hp <= 0 || p2.hp <= 0) {
-          clearInterval(tickInterval);
-          finishMatch(p1.hp > 0);
-        }
-      }, 1400);
+    function handlePvPSyncAction(packet) {
+      // Sync combat events across both screens if needed
     }
 
-    function finishMatch(playerWon) {
-      const match = gameState.activeMatch;
-      if (!match) return;
-      match.finished = true;
+    function syncPlayerProfileToCloud() {
+      const activeHero = getHeroData(gameState.activeFighterId);
+      const profile = {
+        id: myPlayerId,
+        username: gameState.username,
+        trophies: gameState.trophies,
+        universe: gameState.universe || 'DC',
+        activeCard: activeHero ? activeHero.name : 'Superman',
+        updatedAt: Date.now()
+      };
 
-      document.getElementById('live-match-banner').classList.add('hidden');
-      document.getElementById('match-status-badge').className = 'w-2.5 h-2.5 rounded-full bg-slate-500';
-      document.getElementById('match-status-text').innerText = 'MATCH COMPLETED';
+      globalLeaderboardMap.set(myPlayerId, profile);
+      renderLeaderboardUI();
 
-      if (playerWon) {
-        playSfx('win');
-        gameState.coins += 75;
-        gameState.trophies += 25;
-        logCombatEvent(`VICTORY! ${match.p1.username} DEFEATED ${match.p2.username}! +75 Coins, +25 Trophies!`, 'text-emerald-400 font-extrabold text-sm');
-        showToast("VICTORY! Earned +75 Coins and +25 Trophies!");
-      } else {
-        gameState.trophies = Math.max(0, gameState.trophies - 10);
-        logCombatEvent(`DEFEAT! ${match.p2.username} PREVAILED. -10 Trophies.`, 'text-red-400 font-extrabold text-sm');
-        showToast("Match Defeat! Upgrade card stats in Deck tab.");
-      }
-
-      updateHUD();
-      syncPlayerProfileToCloud();
-
-      setTimeout(() => {
-        gameState.activeMatch = null;
-        document.getElementById('fighter-hud').classList.add('hidden');
-        document.getElementById('arena-idle-overlay').classList.remove('hidden');
-      }, 4000);
+      broadcastPacket('osmatchup/v3/leaderboard', {
+        type: 'UPDATE_LEADERBOARD',
+        player: profile
+      });
     }
 
-    function logCombatEvent(msg, colorClass = 'text-slate-300') {
-      const log = document.getElementById('combat-log');
-      const item = document.createElement('div');
-      item.className = `${colorClass} leading-tight`;
-      item.innerHTML = `> ${msg}`;
-      log.appendChild(item);
-      log.scrollTop = log.scrollHeight;
-    }
-
-    function buyChest(type) {
-      if (type === 'standard') {
-        if (gameState.coins < 100) {
-          showToast("Not enough Coins!");
-          return;
-        }
-        gameState.coins -= 100;
-        playSfx('chest');
-
-        const randomHero = HERO_DATABASE[Math.floor(Math.random() * HERO_DATABASE.length)];
-        grantCard(randomHero);
-        showToast(`Opened Chest! Received ${randomHero.name} (${randomHero.universe})!`);
-
-      } else if (type === 'cosmic') {
-        if (gameState.gems < 15) {
-          showToast("Not enough Gems!");
-          return;
-        }
-        gameState.gems -= 15;
-        playSfx('chest');
-
-        const highTierPool = HERO_DATABASE.filter(h => h.rarity === 'epic' || h.rarity === 'legendary' || h.rarity === 'cosmic');
-        const randomHero = highTierPool[Math.floor(Math.random() * highTierPool.length)];
-        grantCard(randomHero);
-        showToast(`COSMIC UNBOXING! Received ${randomHero.name}!`);
-      }
-
-      updateHUD();
-      renderCardGrid();
-    }
-
-    function buyGoldVault() {
-      if (gameState.gems < 10) {
-        showToast("Not enough Gems!");
-        return;
-      }
-      gameState.gems -= 10;
-      gameState.coins += 500;
-      playSfx('win');
-      showToast("Purchased 500 Gold Coins!");
-      updateHUD();
-    }
-
-    function grantCard(hero) {
-      const existing = gameState.cards.find(c => c.id === hero.id);
-      if (existing) {
-        existing.shards += 1;
-      } else {
-        gameState.cards.push({ id: hero.id, level: 1, shards: 1 });
-      }
+    function refreshLobbyManual() {
+      playSfx('click');
+      announcePresence();
+      showToast("Lobby refreshed!");
     }
 
     function initRealtimeListeners() {
-      if (!window.db || !window.auth) return;
-      const { collection, onSnapshot } = window.firestoreServices;
-
-      try {
-        const roomsRef = collection(window.db, 'artifacts', window.appId, 'public', 'data', 'rooms');
-        if (roomsListenerUnsub) roomsListenerUnsub();
-        roomsListenerUnsub = onSnapshot(roomsRef, (snapshot) => {
-          const roomsContainer = document.getElementById('public-rooms-list');
-          if (!roomsContainer) return;
-
-          const openRooms = [];
-          snapshot.forEach(doc => {
-            const data = doc.data();
-            if (data.status === 'waiting' && data.hostId !== window.auth.currentUser?.uid) {
-              openRooms.push({ id: doc.id, ...data });
-            }
-          });
-
-          if (openRooms.length === 0) {
-            roomsContainer.innerHTML = `<div class="text-slate-500 text-xs text-center py-8 italic"><i class="fa-solid fa-users-slash text-2xl mb-2 block"></i>No online player rooms right now.<br>Click "+ CREATE ROOM" to host a battle!</div>`;
-          } else {
-            roomsContainer.innerHTML = openRooms.map(r => `
-              <div class="flex items-center justify-between bg-slate-900 border border-slate-800 p-2.5 rounded-xl text-xs">
-                <div>
-                  <div class="font-bold text-slate-200">${r.hostUsername}</div>
-                  <div class="text-[11px] text-amber-400 font-semibold">${r.hostCard} (LVL ${r.hostLevel}) • 🏆 ${r.hostTrophies || 0}</div>
-                </div>
-                <button onclick="joinOnlineRoom('${r.id}')" class="px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-white font-extrabold rounded-lg text-[11px] uppercase transition">
-                  CHALLENGE
-                </button>
-              </div>
-            `).join('');
-          }
-        }, (err) => console.warn("Rooms snapshot error", err));
-      } catch (e) { console.warn(e); }
-
-      try {
-        const lbRef = collection(window.db, 'artifacts', window.appId, 'public', 'data', 'leaderboard');
-        if (leaderboardListenerUnsub) leaderboardListenerUnsub();
-        leaderboardListenerUnsub = onSnapshot(lbRef, (snapshot) => {
-          const leaderboardContainer = document.getElementById('leaderboard-list');
-          if (!leaderboardContainer) return;
-
-          const players = [];
-          snapshot.forEach(doc => {
-            players.push({ id: doc.id, ...doc.data() });
-          });
-
-          players.sort((a, b) => (b.trophies || 0) - (a.trophies || 0));
-
-          if (players.length === 0) {
-            leaderboardContainer.innerHTML = `<div class="text-slate-500 text-xs text-center py-8 italic">No ranked real players yet. Play a match to get on the leaderboard!</div>`;
-          } else {
-            const currentUid = window.auth.currentUser?.uid;
-            leaderboardContainer.innerHTML = players.map((item, index) => {
-              const isUser = item.id === currentUid || item.username === gameState.username;
-              return `
-                <div class="flex items-center justify-between p-2 rounded-xl text-xs ${isUser ? 'bg-amber-500/10 border border-amber-500/30' : 'bg-slate-900/60'}">
-                  <div class="flex items-center gap-2">
-                    <span class="font-extrabold w-5 text-center ${index === 0 ? 'text-amber-400' : 'text-slate-400'}">#${index + 1}</span>
-                    <span class="font-bold ${isUser ? 'text-amber-400' : 'text-slate-200'}">${item.username} ${isUser ? '(YOU)' : ''}</span>
-                  </div>
-                  <span class="font-mono text-amber-400 font-extrabold">🏆 ${item.trophies || 0}</span>
-                </div>
-              `;
-            }).join('');
-          }
-        }, (err) => console.warn("Leaderboard snapshot error", err));
-      } catch (e) { console.warn(e); }
+      initRealtimeNetwork();
     }
     window.initRealtimeListeners = initRealtimeListeners;
 
@@ -1199,6 +1012,7 @@
 
     window.onload = function() {
       initCanvas();
+      initRealtimeNetwork();
     };
   </script>
 </body>
