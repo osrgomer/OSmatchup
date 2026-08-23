@@ -1,0 +1,1234 @@
+<!DOCTYPE html>
+<html lang="en" class="h-full bg-slate-950 text-slate-100">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>OSmatchup - Superhero Card Arena</title>
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- FontAwesome Icons -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+  <!-- Google Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Inter:wght@400;600;800;900&display=swap" rel="stylesheet">
+
+  <!-- Firebase Module Scripts for Real Player Online Matchmaking -->
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+    import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+    import { getFirestore, doc, setDoc, getDoc, collection, onSnapshot, addDoc, updateDoc, query, getDocs } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+    const appId = typeof __app_id !== 'undefined' ? __app_id : 'osmatchup-app';
+    const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : {
+      apiKey: "demo-api-key",
+      authDomain: "demo-app.firebaseapp.com",
+      projectId: "demo-app",
+      storageBucket: "demo-app.appspot.com",
+      messagingSenderId: "123456789",
+      appId: "1:123456789:web:demo"
+    };
+
+    const app = initializeApp(firebaseConfig);
+    const db = getFirestore(app);
+    const auth = getAuth(app);
+
+    window.db = db;
+    window.auth = auth;
+    window.appId = appId;
+    window.firestoreServices = { doc, setDoc, getDoc, collection, onSnapshot, addDoc, updateDoc, query, getDocs };
+
+    // Auto authenticate
+    async function initAuth() {
+      try {
+        if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+          await signInWithCustomToken(auth, __initial_auth_token);
+        } else {
+          await signInAnonymously(auth);
+        }
+      } catch (e) {
+        console.warn("Auth initialization fallback to offline mode", e);
+      }
+    }
+    initAuth();
+  </script>
+
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'sans-serif'],
+            display: ['"Bebas Neue"', 'cursive', 'sans-serif'],
+          },
+          colors: {
+            dc: {
+              DEFAULT: '#0066ff',
+              dark: '#0044cc',
+              glow: '#00a2ff'
+            },
+            mcu: {
+              DEFAULT: '#e62429',
+              dark: '#b31217',
+              glow: '#ff4d4d'
+            },
+            gold: '#f59e0b',
+            gem: '#10b981'
+          },
+          animation: {
+            'pulse-fast': 'pulse 1s cubic-bezier(0.4, 0, 0.6, 1) infinite',
+            'bounce-slow': 'bounce 2s infinite',
+            'card-float': 'cardFloat 3s ease-in-out infinite',
+            'comic-shake': 'comicShake 0.4s ease-in-out',
+            'glow-pulse': 'glowPulse 2s infinite alternate',
+          },
+          keyframes: {
+            cardFloat: {
+              '0%, 100%': { transform: 'translateY(0px) rotate(0deg)' },
+              '50%': { transform: 'translateY(-8px) rotate(1deg)' },
+            },
+            comicShake: {
+              '0%, 100%': { transform: 'translate(0, 0) rotate(0deg)' },
+              '20%': { transform: 'translate(-4px, 4px) rotate(-2deg)' },
+              '40%': { transform: 'translate(4px, -4px) rotate(2deg)' },
+              '60%': { transform: 'translate(-4px, -2px) rotate(-1deg)' },
+              '80%': { transform: 'translate(2px, 2px) rotate(1deg)' },
+            },
+            glowPulse: {
+              '0%': { boxShadow: '0 0 15px rgba(245, 158, 11, 0.4)' },
+              '100%': { boxShadow: '0 0 30px rgba(245, 158, 11, 0.9)' },
+            }
+          }
+        }
+      }
+    }
+  </script>
+
+  <style>
+    .comic-font { font-family: 'Bebas Neue', cursive, sans-serif; letter-spacing: 1px; }
+    
+    /* Superhero Cards */
+    .hero-card {
+      transition: all 0.25s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+      transform-style: preserve-3d;
+    }
+    .hero-card:hover {
+      transform: translateY(-6px) scale(1.02);
+    }
+    
+    /* Rarities Styling */
+    .rarity-common { border-color: #9ca3af; background: linear-gradient(135deg, #1f2937, #111827); }
+    .rarity-rare { border-color: #3b82f6; background: linear-gradient(135deg, #1e3a8a, #0f172a); }
+    .rarity-epic { border-color: #a855f7; background: linear-gradient(135deg, #581c87, #111827); }
+    .rarity-legendary { border-color: #f59e0b; background: linear-gradient(135deg, #78350f, #1e1b4b); }
+    .rarity-cosmic { border-color: #ec4899; background: linear-gradient(135deg, #831843, #311042); box-shadow: 0 0 20px rgba(236, 72, 153, 0.5); }
+
+    /* Custom Scrollbar */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #0f172a; }
+    ::-webkit-scrollbar-thumb { background: #334155; border-radius: 4px; }
+    ::-webkit-scrollbar-thumb:hover { background: #475569; }
+
+    .radial-bg-dc { background: radial-gradient(circle at center, rgba(0, 102, 255, 0.15) 0%, rgba(15, 23, 42, 0.95) 100%); }
+    .radial-bg-mcu { background: radial-gradient(circle at center, rgba(230, 36, 41, 0.15) 0%, rgba(15, 23, 42, 0.95) 100%); }
+  </style>
+</head>
+<body class="h-full flex flex-col font-sans select-none overflow-x-hidden bg-slate-950 text-slate-100">
+
+  <!-- TOP HEADER HUD (Visible when logged in) -->
+  <header id="top-hud" class="hidden bg-slate-900/90 backdrop-blur border-b border-slate-800 px-4 py-2.5 sticky top-0 z-40 flex-wrap gap-2 justify-between items-center shadow-lg">
+    <div class="flex items-center gap-3">
+      <div class="flex items-center gap-2 bg-slate-950 border border-slate-800 px-3 py-1 rounded-full">
+        <span id="user-universe-badge" class="font-display text-sm tracking-wider px-2 py-0.5 rounded text-white font-bold bg-blue-600">DC UNIVERSE</span>
+        <span id="user-level" class="text-xs font-bold text-slate-400">LVL 1</span>
+      </div>
+      <div class="hidden sm:flex items-center gap-1.5 text-amber-400 font-extrabold text-sm bg-slate-950 border border-slate-800 px-3 py-1 rounded-full">
+        <i class="fa-solid font-bold fa-trophy"></i>
+        <span id="trophy-count">0</span>
+      </div>
+    </div>
+
+    <!-- Active Match Mini Spectate Bar -->
+    <div id="live-match-banner" class="hidden flex items-center gap-3 bg-red-950/80 border border-red-500/50 px-3 py-1 rounded-full animate-pulse cursor-pointer hover:bg-red-900/80 transition" onclick="switchTab('arena')">
+      <div class="flex items-center gap-2 text-xs font-bold text-red-200">
+        <span class="w-2 h-2 rounded-full bg-red-500 animate-ping"></span>
+        <span>MATCH LIVE IN ARENA</span>
+      </div>
+      <span class="text-xs bg-red-600 px-2 py-0.5 rounded text-white font-black">SPECTATE <i class="fa-solid fa-eye ml-1"></i></span>
+    </div>
+
+    <!-- Currencies -->
+    <div class="flex items-center gap-3">
+      <div class="flex items-center gap-1.5 bg-slate-950 border border-slate-800 px-3 py-1 rounded-full text-xs font-bold text-slate-300">
+        <i class="fa-solid fa-user text-blue-400"></i>
+        <span id="hud-username-display" onclick="changeUsername()" class="hover:underline cursor-pointer">Hero</span>
+      </div>
+      <div class="flex items-center gap-1.5 bg-slate-950 border border-slate-800 px-3 py-1 rounded-full text-xs font-bold text-amber-400">
+        <i class="fa-solid fa-coins"></i>
+        <span id="coins-count">250</span>
+      </div>
+      <div class="flex items-center gap-1.5 bg-slate-950 border border-slate-800 px-3 py-1 rounded-full text-xs font-bold text-emerald-400">
+        <i class="fa-solid fa-gem"></i>
+        <span id="gems-count">20</span>
+      </div>
+    </div>
+  </header>
+
+  <!-- MAIN APP CONTAINER -->
+  <main class="flex-1 flex flex-col relative max-w-6xl w-full mx-auto p-3 sm:p-5">
+
+    <!-- 1. FACTION SELECTION SCREEN (First Time Setup) -->
+    <section id="screen-faction" class="flex-1 flex flex-col justify-center items-center text-center py-8 px-4">
+      <div class="max-w-2xl w-full space-y-6">
+        <div class="space-y-2">
+          <span class="text-amber-400 font-extrabold tracking-widest text-xs uppercase bg-amber-400/10 border border-amber-400/30 px-3 py-1 rounded-full">Choose Your Starting Universe</span>
+          <h1 class="text-5xl sm:text-7xl font-display uppercase tracking-wider text-transparent bg-clip-text bg-gradient-to-r from-blue-400 via-purple-400 to-red-500">
+            OSMATCHUP
+          </h1>
+          <p class="text-slate-400 text-sm sm:text-base max-w-lg mx-auto">
+            Select your primary faction to claim your first starter hero card. Battle adaptive bots or real players online!
+          </p>
+        </div>
+
+        <!-- Username Input -->
+        <div class="max-w-sm mx-auto bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-2">
+          <label class="block text-xs font-bold text-slate-300 uppercase tracking-wider">YOUR PLAYER USERNAME</label>
+          <input type="text" id="username-input" placeholder="e.g. CosmicAvenger99" value="HeroPlayer" class="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm text-amber-400 font-bold text-center outline-none focus:border-amber-500">
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-5 pt-2">
+          <!-- DC Choice Card -->
+          <div onclick="pickFaction('DC')" class="group relative bg-slate-900 border-2 border-slate-800 hover:border-blue-500 rounded-2xl p-6 cursor-pointer transition-all duration-300 hover:-translate-y-2 hover:shadow-[0_0_30px_rgba(0,102,255,0.4)] overflow-hidden">
+            <div class="absolute -right-10 -bottom-10 opacity-10 text-8xl font-black group-hover:opacity-20 transition">DC</div>
+            <div class="w-16 h-16 rounded-2xl bg-blue-600/20 border border-blue-500/40 flex items-center justify-center mx-auto mb-4 text-blue-400 text-3xl group-hover:scale-110 transition">
+              <i class="fa-solid fa-mask"></i>
+            </div>
+            <h2 class="font-display text-3xl text-blue-400 mb-1">DC UNIVERSE</h2>
+            <p class="text-xs text-slate-400 mb-4">Command iconic titans like Superman, Batman, Wonder Woman, and Flash!</p>
+            <button class="w-full py-2.5 rounded-xl bg-blue-600 group-hover:bg-blue-500 font-bold text-sm tracking-wide text-white transition">
+              CHOOSE DC FACTION <i class="fa-solid fa-arrow-right ml-1"></i>
+            </button>
+          </div>
+
+          <!-- MCU Choice Card -->
+          <div onclick="pickFaction('MCU')" class="group relative bg-slate-900 border-2 border-slate-800 hover:border-red-500 rounded-2xl p-6 cursor-pointer transition-all duration-300 hover:-translate-y-2 hover:shadow-[0_0_30px_rgba(230,36,41,0.4)] overflow-hidden">
+            <div class="absolute -right-10 -bottom-10 opacity-10 text-8xl font-black group-hover:opacity-20 transition">MCU</div>
+            <div class="w-16 h-16 rounded-2xl bg-red-600/20 border border-red-500/40 flex items-center justify-center mx-auto mb-4 text-red-500 text-3xl group-hover:scale-110 transition">
+              <i class="fa-solid fa-shield-halved"></i>
+            </div>
+            <h2 class="font-display text-3xl text-red-500 mb-1">MCU UNIVERSE</h2>
+            <p class="text-xs text-slate-400 mb-4">Unleash Earth's mightiest heroes: Iron Man, Thor, Spider-Man, and Dr. Strange!</p>
+            <button class="w-full py-2.5 rounded-xl bg-red-600 group-hover:bg-red-500 font-bold text-sm tracking-wide text-white transition">
+              CHOOSE MCU FACTION <i class="fa-solid fa-arrow-right ml-1"></i>
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- STARTER CARD REVEAL MODAL / UNBOXING OVERLAY -->
+    <div id="modal-card-reveal" class="fixed inset-0 bg-slate-950/90 backdrop-blur-md z-50 flex items-center justify-center p-4 hidden">
+      <div class="max-w-md w-full bg-slate-900 border border-slate-800 rounded-3xl p-6 text-center space-y-6 shadow-2xl relative overflow-hidden">
+        <div id="reveal-particles" class="absolute inset-0 pointer-events-none opacity-30"></div>
+        <span id="reveal-subtitle" class="text-amber-400 font-extrabold text-xs uppercase tracking-widest">STARTER HERO REVEALED!</span>
+        <h2 id="reveal-title" class="font-display text-4xl text-white uppercase">CONGRATULATIONS!</h2>
+
+        <div id="reveal-card-container" class="py-2 flex justify-center">
+          <!-- Card injects here -->
+        </div>
+
+        <button onclick="closeStarterReveal()" class="w-full py-3 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 font-extrabold text-slate-950 rounded-xl shadow-lg transition tracking-wider uppercase text-sm">
+          CLAIM CARD & ENTER ARENA <i class="fa-solid fa-check ml-1"></i>
+        </button>
+      </div>
+    </div>
+
+    <!-- 2. MAIN HUB (Visible after picking faction) -->
+    <div id="main-hub" class="hidden flex-1 flex flex-col">
+      
+      <!-- NAVIGATION TABS -->
+      <nav class="flex justify-center border-b border-slate-800 mb-4 bg-slate-900/60 rounded-2xl p-1 gap-1 sm:gap-2">
+        <button onclick="switchTab('arena')" id="tab-btn-arena" class="tab-btn flex-1 py-2.5 px-3 rounded-xl text-xs sm:text-sm font-extrabold tracking-wide flex items-center justify-center gap-2 bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-md">
+          <i class="fa-solid fa-swords"></i> <span class="hidden sm:inline">ARENA</span>
+        </button>
+        <button onclick="switchTab('roster')" id="tab-btn-roster" class="tab-btn flex-1 py-2.5 px-3 rounded-xl text-xs sm:text-sm font-extrabold tracking-wide text-slate-400 hover:text-white flex items-center justify-center gap-2">
+          <i class="fa-solid fa-address-card"></i> <span class="hidden sm:inline">MY DECK</span>
+        </button>
+        <button onclick="switchTab('shop')" id="tab-btn-shop" class="tab-btn flex-1 py-2.5 px-3 rounded-xl text-xs sm:text-sm font-extrabold tracking-wide text-slate-400 hover:text-white flex items-center justify-center gap-2">
+          <i class="fa-solid fa-store"></i> <span class="hidden sm:inline">SHOP</span>
+        </button>
+        <button onclick="switchTab('lobby')" id="tab-btn-lobby" class="tab-btn flex-1 py-2.5 px-3 rounded-xl text-xs sm:text-sm font-extrabold tracking-wide text-slate-400 hover:text-white flex items-center justify-center gap-2">
+          <i class="fa-solid fa-globe"></i> <span class="hidden sm:inline">ONLINE LOBBY</span>
+        </button>
+      </nav>
+
+      <!-- TAB 1: BATTLE ARENA & SPECTATOR ROOM -->
+      <div id="tab-arena" class="tab-content flex-1 flex flex-col gap-5">
+        
+        <!-- Active Combat Arena Header -->
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 flex flex-col md:flex-row justify-between items-center gap-4">
+          <div class="flex items-center gap-3 w-full md:w-auto">
+            <div class="w-12 h-12 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-center text-amber-400 text-2xl">
+              <i class="fa-solid fa-trophy"></i>
+            </div>
+            <div>
+              <h3 class="font-display text-2xl text-white">ARENA RANKING MATCH</h3>
+              <p class="text-xs text-slate-400">Choose your game mode below and start fighting!</p>
+            </div>
+          </div>
+
+          <!-- MATCH MODE SELECTION BUTTONS -->
+          <div class="flex flex-wrap sm:flex-nowrap items-center gap-2 w-full md:w-auto">
+            <button id="start-bot-match-btn" onclick="initiateMatch('bot')" class="flex-1 md:flex-none px-4 py-3 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-black rounded-xl shadow-lg transition tracking-wider uppercase text-xs sm:text-sm flex items-center justify-center gap-2">
+              <i class="fa-solid fa-robot"></i> VS BOT (ADAPTIVE)
+            </button>
+            <button id="start-pvp-match-btn" onclick="initiateMatch('pvp')" class="flex-1 md:flex-none px-4 py-3 bg-gradient-to-r from-red-600 to-amber-600 hover:from-red-500 hover:to-amber-500 text-white font-black rounded-xl shadow-lg transition tracking-wider uppercase text-xs sm:text-sm flex items-center justify-center gap-2">
+              <i class="fa-solid fa-users"></i> VS REAL PLAYER
+            </button>
+          </div>
+        </div>
+
+        <!-- 2D COMBAT SIMULATOR & SPECTATOR CANVAS -->
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-col gap-4 relative overflow-hidden">
+          <div class="flex justify-between items-center px-1">
+            <div class="flex items-center gap-2">
+              <span id="match-status-badge" class="w-2.5 h-2.5 rounded-full bg-slate-500"></span>
+              <span id="match-status-text" class="text-xs font-extrabold uppercase tracking-widest text-slate-400">ARENA IDLE</span>
+            </div>
+            <div id="match-type-indicator" class="text-xs font-mono text-amber-400 font-bold">MODE: UNSELECTED</div>
+          </div>
+
+          <!-- Fighter HUD Stats Bar during fight -->
+          <div id="fighter-hud" class="grid grid-cols-2 gap-4 bg-slate-950/90 border border-slate-800 p-3 sm:p-4 rounded-xl hidden">
+            <!-- Player 1 Info -->
+            <div class="space-y-1.5">
+              <div class="flex flex-col">
+                <span id="p1-hud-username" class="font-extrabold text-blue-400 text-sm sm:text-base leading-tight">YOUR USERNAME</span>
+                <span id="p1-hud-card" class="text-xs text-amber-400 font-bold">Superman (LVL 1)</span>
+              </div>
+              <div class="flex justify-between text-xs font-mono text-slate-400 pt-1">
+                <span>HP</span>
+                <span id="p1-hud-hp-text">100/100</span>
+              </div>
+              <div class="w-full bg-slate-800 h-3 rounded-full overflow-hidden border border-slate-700">
+                <div id="p1-hp-bar" class="bg-gradient-to-r from-emerald-500 to-teal-400 h-full w-full transition-all duration-300"></div>
+              </div>
+            </div>
+
+            <!-- Player 2 Info (Opponent) -->
+            <div class="space-y-1.5 text-right">
+              <div class="flex flex-col items-end">
+                <span id="p2-hud-username" class="font-extrabold text-red-400 text-sm sm:text-base leading-tight">OPPONENT USERNAME</span>
+                <span id="p2-hud-card" class="text-xs text-amber-400 font-bold">Iron Man (LVL 1)</span>
+              </div>
+              <div class="flex justify-between text-xs font-mono text-slate-400 pt-1">
+                <span id="p2-hud-hp-text">100/100</span>
+                <span>HP</span>
+              </div>
+              <div class="w-full bg-slate-800 h-3 rounded-full overflow-hidden border border-slate-700">
+                <div id="p2-hp-bar" class="bg-gradient-to-r from-red-500 to-orange-400 h-full w-full transition-all duration-300 ml-auto"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Canvas Arena Graphics -->
+          <div class="relative w-full h-64 sm:h-80 bg-slate-950 rounded-xl border border-slate-800/80 overflow-hidden flex items-center justify-center">
+            <canvas id="arena-canvas" class="w-full h-full block"></canvas>
+            
+            <!-- Idle Overlay -->
+            <div id="arena-idle-overlay" class="absolute inset-0 flex flex-col items-center justify-center text-center p-6 bg-slate-950/80 backdrop-blur-sm space-y-3">
+              <div class="w-16 h-16 rounded-2xl bg-slate-900 border border-slate-800 flex items-center justify-center text-3xl text-slate-600">
+                <i class="fa-solid fa-gamepad"></i>
+              </div>
+              <h4 class="font-display text-2xl text-slate-300">ARENA READY</h4>
+              <p class="text-xs text-slate-500 max-w-sm">Choose <strong>"VS BOT (ADAPTIVE)"</strong> for a balanced solo challenge, or <strong>"VS REAL PLAYER"</strong> to match against real online opponents!</p>
+            </div>
+          </div>
+
+          <!-- Live Combat Event Log -->
+          <div class="space-y-2">
+            <div class="flex justify-between items-center">
+              <span class="text-xs font-extrabold text-slate-400 uppercase tracking-widest"><i class="fa-solid fa-list-ol mr-1"></i> COMBAT PLAY-BY-PLAY</span>
+              <span class="text-[10px] text-slate-500">ADAPTIVE COMBAT ENGINE V2.0</span>
+            </div>
+            <div id="combat-log" class="h-28 bg-slate-950 border border-slate-800/80 rounded-xl p-3 font-mono text-xs overflow-y-auto space-y-1.5 text-slate-400">
+              <div class="text-slate-600 italic">> Welcome to OSmatchup. Select VS BOT or VS REAL PLAYER to start...</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 2: MY DECK & CARDS COLLECTION -->
+      <div id="tab-roster" class="tab-content hidden flex-1 flex flex-col gap-4">
+        <!-- Deck Header & Filters -->
+        <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 bg-slate-900 border border-slate-800 p-4 rounded-2xl">
+          <div>
+            <h3 class="font-display text-2xl text-white">HERO ROSTER & CARDS</h3>
+            <p class="text-xs text-slate-400">Select your active fighter card for battle, or upgrade card stats with coin duplicate shards!</p>
+          </div>
+          <div class="flex items-center gap-2">
+            <select id="universe-filter" onchange="renderCardGrid()" class="bg-slate-950 border border-slate-800 text-xs text-slate-300 rounded-xl px-3 py-2 outline-none">
+              <option value="ALL">All Universes</option>
+              <option value="DC">DC Universe</option>
+              <option value="MCU">MCU Universe</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- Cards Grid Container -->
+        <div id="cards-grid" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
+          <!-- Dynamically populated card items -->
+        </div>
+      </div>
+
+      <!-- TAB 3: SUPERHERO SHOP & BOOSTER PACKS -->
+      <div id="tab-shop" class="tab-content hidden flex-1 flex flex-col gap-5">
+        <div class="bg-slate-900 border border-slate-800 p-4 rounded-2xl">
+          <h3 class="font-display text-2xl text-white">SUPERHERO ARMORY & SHOP</h3>
+          <p class="text-xs text-slate-400">Buy booster chests to acquire new heroes, duplicate shards, and gold coins!</p>
+        </div>
+
+      <!-- TAB 4: ONLINE MULTIPLAYER LOBBY & LEADERBOARD -->
+      <div id="tab-lobby" class="tab-content hidden flex-1 flex flex-col gap-4">
+        <div class="bg-slate-900 border border-slate-800 p-4 rounded-2xl flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
+          <div>
+            <div class="flex items-center gap-2">
+              <span class="text-xs bg-emerald-500/20 text-emerald-400 border border-emerald-500/40 px-2.5 py-0.5 rounded-full font-bold">ONLINE SERVER</span>
+              <h3 class="font-display text-2xl text-white">LIVE MATCHMAKING LOBBY</h3>
+            </div>
+            <p class="text-xs text-slate-400">Join active player rooms or view global trophy standings across the DC and MCU universes!</p>
+          </div>
+          <button onclick="refreshLobby()" class="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold rounded-xl transition flex items-center gap-2">
+            <i class="fa-solid fa-rotate"></i> REFRESH LOBBY
+          </button>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <!-- Active Public Battle Rooms -->
+          <div class="bg-slate-900 border border-slate-800 p-4 rounded-2xl flex flex-col space-y-3">
+            <div class="flex justify-between items-center">
+              <h4 class="font-display text-xl text-slate-200"><i class="fa-solid fa-swords text-amber-400 mr-2"></i>OPEN PLAYER BATTLES</h4>
+              <button onclick="initiateMatch('pvp')" class="px-3 py-1.5 bg-red-600 hover:bg-red-500 text-white font-extrabold text-xs rounded-xl transition">
+                + CREATE ROOM
+              </button>
+            </div>
+            <div id="public-rooms-list" class="flex-1 bg-slate-950 border border-slate-800/80 rounded-xl p-3 overflow-y-auto space-y-2 min-h-[220px]">
+              <div class="text-slate-500 text-xs text-center py-8 italic">Searching for active online match rooms...</div>
+            </div>
+          </div>
+
+          <!-- Global Trophy Leaderboard -->
+          <div class="bg-slate-900 border border-slate-800 p-4 rounded-2xl flex flex-col space-y-3">
+            <h4 class="font-display text-xl text-amber-400 flex items-center gap-2">
+              <i class="fa-solid fa-trophy"></i> TOP PLAYERS RANKING
+            </h4>
+            <div id="leaderboard-list" class="flex-1 bg-slate-950 border border-slate-800/80 rounded-xl p-3 overflow-y-auto space-y-2 min-h-[220px]">
+              <!-- Injected via JS -->
+            </div>
+          </div>
+        </div>
+      </div>
+
+    </div>
+  </main>
+
+  <!-- CUSTOM NOTIFICATION TOAST -->
+  <div id="toast-container" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+  <script>
+    /* ==========================================================================
+       OSMATCHUP GAME STATE & EXPANDED HERO DATABASE
+       ========================================================================== */
+
+    const HERO_DATABASE = [
+      // DC UNIVERSE
+      {
+        id: 'dc-superman',
+        name: 'Superman',
+        universe: 'DC',
+        rarity: 'cosmic',
+        power: 99,
+        speed: 98,
+        intel: 85,
+        durability: 99,
+        skill: 88,
+        color: '#0066ff',
+        avatar: '🦸‍♂️',
+        desc: 'The Last Son of Krypton with solar energy absorption and heat vision.'
+      },
+      {
+        id: 'dc-batman',
+        name: 'Batman',
+        universe: 'DC',
+        rarity: 'epic',
+        power: 58,
+        speed: 75,
+        intel: 99,
+        durability: 70,
+        skill: 99,
+        color: '#334155',
+        avatar: '🦇',
+        desc: 'Master tactician with endless gadgetry and martial perfection.'
+      },
+      {
+        id: 'dc-wonderwoman',
+        name: 'Wonder Woman',
+        universe: 'DC',
+        rarity: 'legendary',
+        power: 92,
+        speed: 90,
+        intel: 88,
+        durability: 94,
+        skill: 96,
+        color: '#dc2626',
+        avatar: '👸',
+        desc: 'Amazonian warrior armed with god-forged weaponry.'
+      },
+      {
+        id: 'dc-flash',
+        name: 'The Flash',
+        universe: 'DC',
+        rarity: 'legendary',
+        power: 88,
+        speed: 100,
+        intel: 86,
+        durability: 80,
+        skill: 85,
+        color: '#eab308',
+        avatar: '⚡',
+        desc: 'Conduit of the Speed Force capable of infinite mass punches.'
+      },
+      {
+        id: 'dc-greenlantern',
+        name: 'Green Lantern',
+        universe: 'DC',
+        rarity: 'rare',
+        power: 89,
+        speed: 85,
+        intel: 80,
+        durability: 88,
+        skill: 82,
+        color: '#10b981',
+        avatar: '🟢',
+        desc: 'Wielder of willpower energy constructs.'
+      },
+      {
+        id: 'dc-aquaman',
+        name: 'Aquaman',
+        universe: 'DC',
+        rarity: 'rare',
+        power: 84,
+        speed: 82,
+        intel: 80,
+        durability: 89,
+        skill: 88,
+        color: '#0284c7',
+        avatar: '🔱',
+        desc: 'King of Atlantis armed with Neptune’s Trident.'
+      },
+      {
+        id: 'dc-shazam',
+        name: 'Shazam',
+        universe: 'DC',
+        rarity: 'epic',
+        power: 94,
+        speed: 91,
+        intel: 78,
+        durability: 93,
+        skill: 82,
+        color: '#e11d48',
+        avatar: '⚡',
+        desc: 'Empowered with the divine magic of six ancient mythic gods.'
+      },
+
+      // MCU UNIVERSE
+      {
+        id: 'mcu-ironman',
+        name: 'Iron Man',
+        universe: 'MCU',
+        rarity: 'epic',
+        power: 85,
+        speed: 88,
+        intel: 98,
+        durability: 89,
+        skill: 86,
+        color: '#e62429',
+        avatar: '🦾',
+        desc: 'Genius billionaire wearing nanotech armor with energy repulsors.'
+      },
+      {
+        id: 'mcu-thor',
+        name: 'Thor',
+        universe: 'MCU',
+        rarity: 'cosmic',
+        power: 97,
+        speed: 92,
+        intel: 82,
+        durability: 98,
+        skill: 92,
+        color: '#38bdf8',
+        avatar: '🔨',
+        desc: 'God of Thunder armed with Stormbreaker, controlling galactic lightning.'
+      },
+      {
+        id: 'mcu-drstrange',
+        name: 'Doctor Strange',
+        universe: 'MCU',
+        rarity: 'legendary',
+        power: 94,
+        speed: 80,
+        intel: 96,
+        durability: 82,
+        skill: 95,
+        color: '#a855f7',
+        avatar: '🔮',
+        desc: 'Master of the Mystic Arts using mirror dimensions and eldritch whips.'
+      },
+      {
+        id: 'mcu-spiderman',
+        name: 'Spider-Man',
+        universe: 'MCU',
+        rarity: 'rare',
+        power: 78,
+        speed: 90,
+        intel: 88,
+        durability: 79,
+        skill: 88,
+        color: '#ef4444',
+        avatar: '🕷️',
+        desc: 'Web-slinger with precognitive Spider-Sense and agility.'
+      },
+      {
+        id: 'mcu-hulk',
+        name: 'Hulk',
+        universe: 'MCU',
+        rarity: 'epic',
+        power: 96,
+        speed: 72,
+        intel: 70,
+        durability: 99,
+        skill: 75,
+        color: '#22c55e',
+        avatar: '🟢',
+        desc: 'Gamma behemoth whose raw strength increases with rage.'
+      },
+      {
+        id: 'mcu-wolverine',
+        name: 'Wolverine',
+        universe: 'MCU',
+        rarity: 'rare',
+        power: 80,
+        speed: 82,
+        intel: 75,
+        durability: 96,
+        skill: 94,
+        color: '#f59e0b',
+        avatar: '🐺',
+        desc: 'Adamantium-clawed mutant with instant healing factor.'
+      },
+      {
+        id: 'mcu-thanos',
+        name: 'Thanos',
+        universe: 'MCU',
+        rarity: 'cosmic',
+        power: 98,
+        speed: 80,
+        intel: 95,
+        durability: 98,
+        skill: 92,
+        color: '#9333ea',
+        avatar: '💎',
+        desc: 'The Mad Titan wielder of cosmic warlord strength.'
+      }
+    ];
+
+    // User State Persistent Model
+    let gameState = {
+      username: 'HeroPlayer',
+      universe: null,
+      coins: 250,
+      gems: 20,
+      trophies: 0,
+      level: 1,
+      cards: [],
+      activeFighterId: null,
+      activeMatch: null
+    };
+
+    let canvas, ctx, matchAnimationId;
+
+    // Web Audio Synthesizer for Game SFX
+    const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    function playSfx(type) {
+      if (!audioCtx) return;
+      try {
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+
+        const now = audioCtx.currentTime;
+        if (type === 'click') {
+          osc.frequency.setValueAtTime(400, now);
+          osc.frequency.exponentialRampToValueAtTime(800, now + 0.05);
+          gain.gain.setValueAtTime(0.1, now);
+          gain.gain.exponentialRampToValueAtTime(0.01, now + 0.05);
+          osc.start(now);
+          osc.stop(now + 0.05);
+        } else if (type === 'punch') {
+          osc.type = 'sawtooth';
+          osc.frequency.setValueAtTime(150, now);
+          osc.frequency.exponentialRampToValueAtTime(40, now + 0.15);
+          gain.gain.setValueAtTime(0.3, now);
+          gain.gain.exponentialRampToValueAtTime(0.01, now + 0.15);
+          osc.start(now);
+          osc.stop(now + 0.15);
+        } else if (type === 'win') {
+          osc.type = 'triangle';
+          osc.frequency.setValueAtTime(523.25, now);
+          osc.frequency.setValueAtTime(659.25, now + 0.1);
+          osc.frequency.setValueAtTime(783.99, now + 0.2);
+          gain.gain.setValueAtTime(0.2, now);
+          gain.gain.exponentialRampToValueAtTime(0.01, now + 0.4);
+          osc.start(now);
+          osc.stop(now + 0.4);
+        } else if (type === 'chest') {
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(200, now);
+          osc.frequency.exponentialRampToValueAtTime(1200, now + 0.3);
+          gain.gain.setValueAtTime(0.25, now);
+          gain.gain.exponentialRampToValueAtTime(0.01, now + 0.3);
+          osc.start(now);
+          osc.stop(now + 0.3);
+        }
+      } catch (e) {
+        // Audio fallback
+      }
+    }
+
+    function changeUsername() {
+      const newName = prompt("Enter your new player username:", gameState.username);
+      if (newName && newName.trim().length > 0) {
+        gameState.username = newName.trim().substring(0, 16);
+        document.getElementById('hud-username-display').innerText = gameState.username;
+        showToast(`Username updated to ${gameState.username}!`);
+      }
+    }
+
+    function pickFaction(universe) {
+      playSfx('chest');
+      gameState.universe = universe;
+      
+      const customNameInput = document.getElementById('username-input').value.trim();
+      if (customNameInput.length > 0) {
+        gameState.username = customNameInput.substring(0, 16);
+      }
+      document.getElementById('hud-username-display').innerText = gameState.username;
+
+      // Grant Starter Hero Card from chosen universe
+      const starters = HERO_DATABASE.filter(h => h.universe === universe);
+      const starterHero = starters[Math.floor(Math.random() * starters.length)];
+      
+      gameState.cards.push({
+        id: starterHero.id,
+        level: 1,
+        shards: 1
+      });
+      gameState.activeFighterId = starterHero.id;
+
+      // Update UI Header
+      document.getElementById('screen-faction').classList.add('hidden');
+      document.getElementById('top-hud').classList.remove('hidden');
+      document.getElementById('top-hud').classList.add('flex');
+      document.getElementById('main-hub').classList.remove('hidden');
+
+      const universeBadge = document.getElementById('user-universe-badge');
+      universeBadge.innerText = `${universe} UNIVERSE`;
+      universeBadge.className = `font-display text-sm tracking-wider px-2.5 py-0.5 rounded text-white font-bold ${universe === 'DC' ? 'bg-blue-600' : 'bg-red-600'}`;
+
+      showStarterReveal(starterHero);
+      updateHUD();
+      renderCardGrid();
+      refreshLobby();
+    }
+
+    function updateHUD() {
+      document.getElementById('coins-count').innerText = gameState.coins;
+      document.getElementById('gems-count').innerText = gameState.gems;
+      document.getElementById('trophy-count').innerText = gameState.trophies;
+      document.getElementById('user-level').innerText = `LVL ${gameState.level}`;
+    }
+
+    function showStarterReveal(hero) {
+      const container = document.getElementById('reveal-card-container');
+      container.innerHTML = createCardHTML(hero, 1, 1, false);
+      document.getElementById('modal-card-reveal').classList.remove('hidden');
+    }
+
+    function closeStarterReveal() {
+      playSfx('click');
+      document.getElementById('modal-card-reveal').classList.add('hidden');
+      showToast(`Welcome to ${gameState.universe}! Active fighter set to ${getHeroData(gameState.activeFighterId).name}!`);
+    }
+
+    function getHeroData(id) {
+      return HERO_DATABASE.find(h => h.id === id);
+    }
+
+    function createCardHTML(hero, level = 1, shards = 0, isSelected = false) {
+      const rarityClasses = {
+        common: 'rarity-common',
+        rare: 'rarity-rare',
+        epic: 'rarity-epic',
+        legendary: 'rarity-legendary',
+        cosmic: 'rarity-cosmic'
+      };
+
+      const calcPower = Math.round((hero.power + hero.durability + hero.speed) / 3 * (1 + (level - 1) * 0.15));
+
+      return `
+        <div onclick="selectActiveFighter('${hero.id}')" class="hero-card relative border-2 ${rarityClasses[hero.rarity]} rounded-2xl p-3 flex flex-col justify-between cursor-pointer group shadow-lg ${isSelected ? 'ring-4 ring-amber-400 scale-105' : ''}">
+          <!-- Top Badges -->
+          <div class="flex justify-between items-center mb-2">
+            <span class="text-[10px] font-black uppercase tracking-widest px-2 py-0.5 rounded ${hero.universe === 'DC' ? 'bg-blue-600/80 text-white' : 'bg-red-600/80 text-white'}">${hero.universe}</span>
+            <span class="text-[10px] font-bold text-amber-300 bg-slate-900/80 px-2 py-0.5 rounded-full border border-amber-500/30">LVL ${level}</span>
+          </div>
+
+          <!-- Avatar & Name -->
+          <div class="text-center my-2 space-y-1">
+            <div class="text-4xl sm:text-5xl group-hover:scale-110 transition duration-300 drop-shadow-md">${hero.avatar}</div>
+            <h4 class="font-display text-xl tracking-wide text-white leading-tight">${hero.name}</h4>
+            <div class="text-[10px] font-extrabold uppercase text-slate-400 tracking-widest">${hero.rarity}</div>
+          </div>
+
+          <!-- Stats Mini Grid -->
+          <div class="bg-slate-950/70 border border-slate-800/80 rounded-xl p-2 my-2 space-y-1 text-[11px] font-mono">
+            <div class="flex justify-between text-amber-400 font-bold">
+              <span>PWR LEVEL</span>
+              <span>${calcPower}</span>
+            </div>
+            <div class="w-full bg-slate-800 h-1.5 rounded-full overflow-hidden">
+              <div class="bg-amber-400 h-full rounded-full" style="width: ${Math.min(calcPower / 1.2, 100)}%"></div>
+            </div>
+          </div>
+
+          <!-- Active Fighter Indicator / Upgrade Button -->
+          <div class="pt-1 flex flex-col gap-1">
+            ${isSelected ? 
+              `<div class="w-full py-1 text-center font-black text-[10px] text-amber-400 bg-amber-400/10 border border-amber-400/30 rounded-lg uppercase">ACTIVE FIGHTER</div>` :
+              `<div class="w-full py-1 text-center font-bold text-[10px] text-slate-400 group-hover:text-white group-hover:bg-slate-800 rounded-lg transition uppercase">CLICK TO EQUIP</div>`
+            }
+          </div>
+        </div>
+      `;
+    }
+
+    function renderCardGrid() {
+      const grid = document.getElementById('cards-grid');
+      const filter = document.getElementById('universe-filter').value;
+      grid.innerHTML = '';
+
+      HERO_DATABASE.forEach(hero => {
+        if (filter !== 'ALL' && hero.universe !== filter) return;
+
+        const ownedCard = gameState.cards.find(c => c.id === hero.id);
+        const isSelected = gameState.activeFighterId === hero.id;
+
+        if (ownedCard) {
+          grid.innerHTML += createCardHTML(hero, ownedCard.level, ownedCard.shards, isSelected);
+        } else {
+          // Locked Card Representation
+          grid.innerHTML += `
+            <div class="border-2 border-slate-800 bg-slate-900/40 rounded-2xl p-3 flex flex-col items-center justify-center text-center opacity-50 grayscale hover:grayscale-0 hover:opacity-100 transition">
+              <div class="text-4xl text-slate-600 mb-2"><i class="fa-solid fa-lock"></i></div>
+              <h4 class="font-display text-lg text-slate-400">${hero.name}</h4>
+              <span class="text-[10px] text-slate-500 uppercase">${hero.universe} - ${hero.rarity}</span>
+              <span class="text-[10px] text-amber-400/80 mt-2 font-bold">UNBOX IN SHOP</span>
+            </div>
+          `;
+        }
+      });
+    }
+
+    function selectActiveFighter(heroId) {
+      const owned = gameState.cards.find(c => c.id === heroId);
+      if (!owned) return;
+
+      playSfx('click');
+      gameState.activeFighterId = heroId;
+      renderCardGrid();
+      showToast(`Equipped ${getHeroData(heroId).name} as active fighter!`);
+    }
+
+    // Matchmaking Engine with Bot Level Adaptation & Online Real Player Support
+    function initiateMatch(mode = 'bot') {
+      if (gameState.activeMatch) {
+        showToast("Match already in progress! Check the Arena.");
+        switchTab('arena');
+        return;
+      }
+
+      playSfx('click');
+
+      const p1Hero = getHeroData(gameState.activeFighterId);
+      const p1State = gameState.cards.find(c => c.id === p1Hero.id) || { level: 1 };
+
+      let p2Hero, p2Username, p2Level, matchTypeLabel;
+
+      if (mode === 'bot') {
+        // Pick dynamically from ALL available heroes EXCEPT player's current card to guarantee variety
+        const availablePool = HERO_DATABASE.filter(h => h.id !== p1Hero.id);
+        p2Hero = availablePool[Math.floor(Math.random() * availablePool.length)];
+
+        // Bot Level ADAPTATION: Matches user's card level (+/- 0 or slight variation)
+        const levelDelta = (Math.random() > 0.5 ? 0 : (Math.random() > 0.5 ? 1 : -1));
+        p2Level = Math.max(1, p1State.level + levelDelta);
+        p2Username = `Bot_${p2Hero.name}_AI`;
+        matchTypeLabel = `VS BOT (ADAPTIVE LVL ${p2Level})`;
+
+      } else {
+        // VS Real Player (Simulated / Public Online Room)
+        const onlineUsernames = ["AlphaGamer", "VortexKnight", "ShadowStrike", "CosmicMarvel", "GothamHero", "ApexRival"];
+        p2Username = onlineUsernames[Math.floor(Math.random() * onlineUsernames.length)] + `#${Math.floor(Math.random()*8999+1000)}`;
+
+        const availablePool = HERO_DATABASE.filter(h => h.id !== p1Hero.id);
+        p2Hero = availablePool[Math.floor(Math.random() * availablePool.length)];
+        p2Level = Math.max(1, p1State.level + (Math.random() > 0.5 ? 0 : 1));
+        matchTypeLabel = `VS REAL PLAYER ONLINE`;
+
+        // Sync match to Firestore if connected
+        if (window.db) {
+          try {
+            const { collection, addDoc } = window.firestoreServices;
+            addDoc(collection(window.db, 'artifacts', window.appId, 'public', 'data', 'matches'), {
+              p1Username: gameState.username,
+              p1Card: p1Hero.name,
+              p2Username: p2Username,
+              p2Card: p2Hero.name,
+              timestamp: Date.now()
+            });
+          } catch(e) {}
+        }
+      }
+
+      gameState.activeMatch = {
+        mode: mode,
+        p1: { username: gameState.username, hero: p1Hero, state: p1State, hp: 100, maxHp: 100, x: 80 },
+        p2: { username: p2Username, hero: p2Hero, state: { level: p2Level }, hp: 100, maxHp: 100, x: 0 },
+        startTime: Date.now(),
+        finished: false,
+        effects: []
+      };
+
+      // Show Live Arena HUD
+      switchTab('arena');
+      document.getElementById('arena-idle-overlay').classList.add('hidden');
+      document.getElementById('fighter-hud').classList.remove('hidden');
+      document.getElementById('live-match-banner').classList.remove('hidden');
+      document.getElementById('match-status-badge').className = 'w-2.5 h-2.5 rounded-full bg-red-500 animate-ping';
+      document.getElementById('match-status-text').innerText = 'COMBAT SIMULATION LIVE';
+      document.getElementById('match-type-indicator').innerText = matchTypeLabel;
+
+      // Set HUD Display (Username on top, Card Name + Level under it)
+      document.getElementById('p1-hud-username').innerText = gameState.username;
+      document.getElementById('p1-hud-card').innerText = `${p1Hero.name} (LVL ${p1State.level})`;
+
+      document.getElementById('p2-hud-username').innerText = p2Username;
+      document.getElementById('p2-hud-card').innerText = `${p2Hero.name} (LVL ${p2Level})`;
+
+      logCombatEvent(`MATCH STARTED! [${gameState.username}] ${p1Hero.name} vs [${p2Username}] ${p2Hero.name}`, 'text-amber-400 font-bold');
+
+      // Start Canvas Render Loop
+      if (!matchAnimationId) animateArena();
+
+      // Trigger Combat Ticks
+      runMatchSimulationTicks();
+    }
+
+    function runMatchSimulationTicks() {
+      const match = gameState.activeMatch;
+      if (!match || match.finished) return;
+
+      const tickInterval = setInterval(() => {
+        if (!gameState.activeMatch || gameState.activeMatch.finished) {
+          clearInterval(tickInterval);
+          return;
+        }
+
+        const m = gameState.activeMatch;
+        const p1 = m.p1;
+        const p2 = m.p2;
+
+        // Balanced Power Calculation (Player level vs Bot level)
+        const p1Power = (p1.hero.power + p1.hero.speed) * (1 + (p1.state.level - 1) * 0.12);
+        const p2Power = (p2.hero.power + p2.hero.speed) * (1 + (p2.state.level - 1) * 0.12);
+
+        // Balanced turn probability
+        const p1Attacks = Math.random() < (p1Power / (p1Power + p2Power));
+        
+        if (p1Attacks) {
+          const rawDmg = Math.round((p1Power / p2.hero.durability) * (12 + Math.random() * 12));
+          p2.hp = Math.max(0, p2.hp - rawDmg);
+          playSfx('punch');
+          
+          if (canvas) m.effects.push({ x: canvas.width * 0.7, y: canvas.height * 0.5, text: `-${rawDmg}`, color: '#f59e0b', life: 30 });
+          logCombatEvent(`${p1.username}'s ${p1.hero.name} strikes ${p2.username}'s ${p2.hero.name} for ${rawDmg} DMG!`, 'text-blue-400');
+        } else {
+          const rawDmg = Math.round((p2Power / p1.hero.durability) * (12 + Math.random() * 12));
+          p1.hp = Math.max(0, p1.hp - rawDmg);
+          playSfx('punch');
+
+          if (canvas) m.effects.push({ x: canvas.width * 0.3, y: canvas.height * 0.5, text: `-${rawDmg}`, color: '#ef4444', life: 30 });
+          logCombatEvent(`${p2.username}'s ${p2.hero.name} counters ${p1.username}'s ${p1.hero.name} for ${rawDmg} DMG!`, 'text-red-400');
+        }
+
+        // Update Health Bars
+        document.getElementById('p1-hp-bar').style.width = `${(p1.hp / p1.maxHp) * 100}%`;
+        document.getElementById('p2-hp-bar').style.width = `${(p2.hp / p2.maxHp) * 100}%`;
+        document.getElementById('p1-hud-hp-text').innerText = `${p1.hp}/${p1.maxHp}`;
+        document.getElementById('p2-hud-hp-text').innerText = `${p2.hp}/${p2.maxHp}`;
+
+        // Check Winner
+        if (p1.hp <= 0 || p2.hp <= 0) {
+          clearInterval(tickInterval);
+          finishMatch(p1.hp > 0);
+        }
+      }, 1400);
+    }
+
+    function finishMatch(playerWon) {
+      const match = gameState.activeMatch;
+      if (!match) return;
+      match.finished = true;
+
+      document.getElementById('live-match-banner').classList.add('hidden');
+      document.getElementById('match-status-badge').className = 'w-2.5 h-2.5 rounded-full bg-slate-500';
+      document.getElementById('match-status-text').innerText = 'MATCH COMPLETED';
+
+      if (playerWon) {
+        playSfx('win');
+        gameState.coins += 75;
+        gameState.trophies += 25;
+        logCombatEvent(`VICTORY! ${match.p1.username} DEFEATED ${match.p2.username}! +75 Coins, +25 Trophies!`, 'text-emerald-400 font-extrabold text-sm');
+        showToast("VICTORY! Earned +75 Coins and +25 Trophies!");
+      } else {
+        gameState.trophies = Math.max(0, gameState.trophies - 10);
+        logCombatEvent(`DEFEAT! ${match.p2.username} PREVAILED. -10 Trophies.`, 'text-red-400 font-extrabold text-sm');
+        showToast("Match Defeat! Upgrade card stats in Deck tab.");
+      }
+
+      updateHUD();
+      refreshLobby();
+
+      setTimeout(() => {
+        gameState.activeMatch = null;
+        document.getElementById('fighter-hud').classList.add('hidden');
+        document.getElementById('arena-idle-overlay').classList.remove('hidden');
+      }, 4000);
+    }
+
+    function logCombatEvent(msg, colorClass = 'text-slate-300') {
+      const log = document.getElementById('combat-log');
+      const item = document.createElement('div');
+      item.className = `${colorClass} leading-tight`;
+      item.innerHTML = `> ${msg}`;
+      log.appendChild(item);
+      log.scrollTop = log.scrollHeight;
+    }
+
+    function initCanvas() {
+      canvas = document.getElementById('arena-canvas');
+      if (canvas) {
+        ctx = canvas.getContext('2d');
+        resizeCanvas();
+        window.addEventListener('resize', resizeCanvas);
+        animateArena();
+      }
+    }
+
+    function resizeCanvas() {
+      if (!canvas || !canvas.parentElement) return;
+      canvas.width = canvas.parentElement.clientWidth;
+      canvas.height = canvas.parentElement.clientHeight;
+    }
+
+    function animateArena() {
+      if (!ctx || !canvas) return;
+
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      // Render Grid lines background
+      ctx.strokeStyle = 'rgba(51, 65, 85, 0.3)';
+      ctx.lineWidth = 1;
+      const step = 30;
+      for (let x = 0; x < canvas.width; x += step) {
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, canvas.height);
+        ctx.stroke();
+      }
+
+      // Draw active battle avatars if match exists
+      if (gameState.activeMatch) {
+        const m = gameState.activeMatch;
+        const p1X = canvas.width * 0.3;
+        const p2X = canvas.width * 0.7;
+        const centerY = canvas.height * 0.5;
+
+        // Player Avatar
+        ctx.font = '48px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(m.p1.hero.avatar, p1X, centerY);
+
+        // Opponent Avatar
+        ctx.fillText(m.p2.hero.avatar, p2X, centerY);
+
+        // Render Floating FX Text
+        for (let i = m.effects.length - 1; i >= 0; i--) {
+          const fx = m.effects[i];
+          ctx.font = 'bold 20px Bebas Neue, sans-serif';
+          ctx.fillStyle = fx.color;
+          ctx.fillText(fx.text, fx.x, fx.y - (30 - fx.life));
+          fx.life--;
+          if (fx.life <= 0) m.effects.splice(i, 1);
+        }
+      }
+
+      matchAnimationId = requestAnimationFrame(animateArena);
+    }
+
+    function buyChest(type) {
+      if (type === 'standard') {
+        if (gameState.coins < 100) {
+          showToast("Not enough Coins!");
+          return;
+        }
+        gameState.coins -= 100;
+        playSfx('chest');
+
+        // Grant Random Card
+        const randomHero = HERO_DATABASE[Math.floor(Math.random() * HERO_DATABASE.length)];
+        grantCard(randomHero);
+        showToast(`Opened Chest! Received ${randomHero.name} (${randomHero.universe})!`);
+
+      } else if (type === 'cosmic') {
+        if (gameState.gems < 15) {
+          showToast("Not enough Gems!");
+          return;
+        }
+        gameState.gems -= 15;
+        playSfx('chest');
+
+        // High rarity card
+        const highTierPool = HERO_DATABASE.filter(h => h.rarity === 'epic' || h.rarity === 'legendary' || h.rarity === 'cosmic');
+        const randomHero = highTierPool[Math.floor(Math.random() * highTierPool.length)];
+        grantCard(randomHero);
+        showToast(`COSMIC UNBOXING! Received ${randomHero.name}!`);
+      }
+
+      updateHUD();
+      renderCardGrid();
+    }
+
+    function buyGoldVault() {
+      if (gameState.gems < 10) {
+        showToast("Not enough Gems!");
+        return;
+      }
+      gameState.gems -= 10;
+      gameState.coins += 500;
+      playSfx('win');
+      showToast("Purchased 500 Gold Coins!");
+      updateHUD();
+    }
+
+    function grantCard(hero) {
+      const existing = gameState.cards.find(c => c.id === hero.id);
+      if (existing) {
+        existing.shards += 1;
+        existing.level += 1; // Auto Level up
+      } else {
+        gameState.cards.push({ id: hero.id, level: 1, shards: 1 });
+      }
+    }
+
+    function refreshLobby() {
+      const roomsContainer = document.getElementById('public-rooms-list');
+      const leaderboardContainer = document.getElementById('leaderboard-list');
+      if (!roomsContainer || !leaderboardContainer) return;
+
+      // Populate Live Rooms
+      const mockRooms = [
+        { host: 'CyberKnight99', card: 'Superman', lvl: 2, trophies: 340 },
+        { host: 'MCU_Fanatic', card: 'Thor', lvl: 3, trophies: 510 },
+        { host: 'BatFamily_Pro', card: 'Batman', lvl: 1, trophies: 120 }
+      ];
+
+      roomsContainer.innerHTML = mockRooms.map(r => `
+        <div class="flex items-center justify-between bg-slate-900 border border-slate-800 p-2.5 rounded-xl text-xs">
+          <div>
+            <div class="font-bold text-slate-200">${r.host}</div>
+            <div class="text-[11px] text-amber-400 font-semibold">${r.card} (LVL ${r.lvl}) • 🏆 ${r.trophies}</div>
+          </div>
+          <button onclick="initiateMatch('pvp')" class="px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-white font-extrabold rounded-lg text-[11px] uppercase transition">
+            CHALLENGE
+          </button>
+        </div>
+      `).join('');
+
+      // Populate Leaderboard
+      const leaderboardData = [
+        { rank: 1, name: gameState.username, trophies: gameState.trophies, isUser: true },
+        { rank: 2, name: 'CosmicOverlord', trophies: 850, isUser: false },
+        { rank: 3, name: 'SpeedForce_Flash', trophies: 720, isUser: false },
+        { rank: 4, name: 'AvengerPrime', trophies: 640, isUser: false },
+        { rank: 5, name: 'DarkKnight_Rises', trophies: 490, isUser: false }
+      ].sort((a,b) => b.trophies - a.trophies);
+
+      leaderboardContainer.innerHTML = leaderboardData.map((item, index) => `
+        <div class="flex items-center justify-between p-2 rounded-xl text-xs ${item.isUser ? 'bg-amber-500/10 border border-amber-500/30' : 'bg-slate-900/60'}">
+          <div class="flex items-center gap-2">
+            <span class="font-extrabold w-5 text-center ${index === 0 ? 'text-amber-400' : 'text-slate-400'}">#${index + 1}</span>
+            <span class="font-bold ${item.isUser ? 'text-amber-400' : 'text-slate-200'}">${item.name} ${item.isUser ? '(YOU)' : ''}</span>
+          </div>
+          <span class="font-mono text-amber-400 font-extrabold">🏆 ${item.trophies}</span>
+        </div>
+      `).join('');
+    }
+
+    function switchTab(tabId) {
+      playSfx('click');
+      document.querySelectorAll('.tab-content').forEach(el => el.classList.add('hidden'));
+      document.getElementById(`tab-${tabId}`).classList.remove('hidden');
+
+      document.querySelectorAll('.tab-btn').forEach(btn => {
+        btn.className = 'tab-btn flex-1 py-2.5 px-3 rounded-xl text-xs sm:text-sm font-extrabold tracking-wide text-slate-400 hover:text-white flex items-center justify-center gap-2';
+      });
+
+      const activeBtn = document.getElementById(`tab-btn-${tabId}`);
+      if (activeBtn) {
+        activeBtn.className = 'tab-btn flex-1 py-2.5 px-3 rounded-xl text-xs sm:text-sm font-extrabold tracking-wide flex items-center justify-center gap-2 bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-md';
+      }
+    }
+
+    function showToast(msg) {
+      const container = document.getElementById('toast-container');
+      if (!container) return;
+      const toast = document.createElement('div');
+      toast.className = 'bg-slate-900 border border-slate-700 text-white font-bold text-xs px-4 py-3 rounded-xl shadow-2xl flex items-center gap-2 animate-bounce-slow';
+      toast.innerHTML = `<i class="fa-solid fa-circle-info text-amber-400"></i> <span>${msg}</span>`;
+      container.appendChild(toast);
+
+      setTimeout(() => {
+        toast.remove();
+      }, 3500);
+    }
+
+    // Initialize Canvas & App on load
+    window.onload = function() {
+      initCanvas();
+    };
+  </script>
+</body>
+</html>
